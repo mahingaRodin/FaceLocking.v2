@@ -4,8 +4,8 @@
 #include <Servo.h>
 
 // Wi-Fi settings
-const char* WIFI_SSID = "headie-one";
-const char* WIFI_PASSWORD = "defence!04";
+const char* WIFI_SSID = "Melissa";
+const char* WIFI_PASSWORD = "Gasaro.10";
 
 // MQTT settings
 const char* MQTT_SERVER = "157.173.101.159";

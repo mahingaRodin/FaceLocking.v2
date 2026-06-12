@@ -1,0 +1,16 @@
+2026-06-12 16:01:17.407892 - FACE_LOCKED: Auto-locked speaker: Rodin
+2026-06-12 16:01:31.631895 - HEAD_RIGHT: Moved right by 452.6px
+2026-06-12 16:01:36.572838 - SMILE: Smile detected (ratio: 8.15)
+2026-06-12 16:01:36.701152 - HEAD_LEFT: Moved left by 218.9px
+2026-06-12 16:01:36.701152 - EYE_BLINK: Blink detected
+2026-06-12 16:01:36.701152 - SMILE: Smile detected (ratio: 27.14)
+2026-06-12 16:01:38.119702 - HEAD_LEFT: Moved left by 59.2px
+2026-06-12 16:01:38.268855 - HEAD_RIGHT: Moved right by 97.3px
+2026-06-12 16:01:42.744320 - HEAD_LEFT: Moved left by 255.8px
+2026-06-12 16:01:42.917978 - HEAD_RIGHT: Moved right by 248.8px
+2026-06-12 16:01:42.917978 - SMILE: Smile detected (ratio: 23.14)
+2026-06-12 16:01:57.693645 - HEAD_LEFT: Moved left by 143.5px
+2026-06-12 16:01:58.505440 - HEAD_LEFT: Moved left by 15.3px
+2026-06-12 16:02:02.152929 - HEAD_LEFT: Moved left by 239.0px
+2026-06-12 16:02:07.095785 - HEAD_RIGHT: Moved right by 175.9px
+2026-06-12 16:02:07.095785 - SMILE: Smile detected (ratio: 59.95)
