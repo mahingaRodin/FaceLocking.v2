@@ -41,7 +41,8 @@ class EnrollConfig:
     out_db_json: Path = Path("data/db/face_db.json")
     save_crops: bool = True
     crops_dir: Path = Path("data/enroll")
-    samples_needed: int = 15
+    samples_needed: int = 10
+    samples_max: int = 30
     auto_capture_every_s: float = 0.25
     max_existing_crops: int = 300
     # UI
@@ -209,9 +210,15 @@ def draw_status(
 # Main
 # -------------------------
 def main():
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Enroll the main speaker (10-30 face samples).")
+    parser.add_argument("--camera", type=int, default=0, help="Camera index. Run: py -m src.camera --list")
+    cli = parser.parse_args()
+
     cfg = EnrollConfig()
     ensure_dirs(cfg)
-    name = input("Enter person name to enroll (e.g., Alice): ").strip()
+    name = input("Enter speaker name to enroll (e.g., Rodin): ").strip()
     if not name:
         print("No name provided. Exiting.")
         return
@@ -232,13 +239,14 @@ def main():
     
     auto = False
     last_auto = 0.0
-    cap = open_camera(width=1280, height=720)
+    cap = open_camera(preferred_index=cli.camera, width=1280, height=720, strict=True)
     
     cv2.namedWindow(cfg.window_main, cv2.WINDOW_NORMAL)
     cv2.namedWindow(cfg.window_aligned, cv2.WINDOW_NORMAL)
     cv2.resizeWindow(cfg.window_aligned, 240, 240)
     
-    print("\nEnrollment started.")
+    print("\nSpeaker enrollment started (BENAX: capture 10-30 samples).")
+    print(f"Target samples: {cfg.samples_needed}-{cfg.samples_max}")
     if base_samples:
         print(f"Re-enroll mode: found {len(base_samples)} existing samples in {person_dir}/")
     print("Tip: stable lighting, move slightly left/right, different expressions.")
@@ -278,8 +286,9 @@ def main():
             # auto capture
             now = time.time()
             if auto and aligned is not None and (now - last_auto) >= cfg.auto_capture_every_s:
-                # Skip auto-capture in extremely dark conditions to avoid noisy templates.
-                if brightness_label in ("VERY DARK", "DARK"):
+                if len(base_samples) + len(new_samples) >= cfg.samples_max:
+                    status_msg = f"Maximum samples reached ({cfg.samples_max}). Press s to save."
+                elif brightness_label in ("VERY DARK", "DARK"):
                     status_msg = f"Lighting too low for auto-capture ({brightness_label})."
                 else:
                     r = emb.embed(aligned)
@@ -328,6 +337,8 @@ def main():
             if key == ord(" "): # SPACE
                 if aligned is None:
                     status_msg = "No face detected. Not captured."
+                elif len(base_samples) + len(new_samples) >= cfg.samples_max:
+                    status_msg = f"Maximum samples reached ({cfg.samples_max}). Press s to save."
                 else:
                     # Allow manual capture even in darker conditions but warn the user.
                     if brightness_label in ("VERY DARK", "DARK"):
@@ -341,23 +352,29 @@ def main():
                         cv2.imwrite(str(fn), aligned)
             if key == ord("s"):
                 total = len(base_samples) + len(new_samples)
-                if total < max(3, cfg.samples_needed // 2):
-                    status_msg = f"Not enough total samples to save (have {total})."
+                if total < cfg.samples_needed:
+                    status_msg = f"Need at least {cfg.samples_needed} samples (have {total})."
+                    continue
+                if total > cfg.samples_max:
+                    status_msg = f"Too many samples ({total}). Maximum is {cfg.samples_max}."
                     continue
                 all_samples = base_samples + new_samples
+                if len(all_samples) > cfg.samples_max:
+                    all_samples = all_samples[: cfg.samples_max]
                 template = mean_embedding(all_samples)
                 db[name] = template
                 meta = {
+                    "assessment": "BENAX single-speaker enrollment",
+                    "speaker_id": name,
                     "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                     "embedding_dim": int(template.size),
-                    "names": sorted(db.keys()),
-                    "samples_existing_used": int(len(base_samples)),
-                    "samples_new_used": int(len(new_samples)),
                     "samples_total_used": int(len(all_samples)),
-                    "note": "Embeddings are L2-normalized vectors. Matching uses cosine similarity.",
+                    "samples_required_min": cfg.samples_needed,
+                    "samples_required_max": cfg.samples_max,
+                    "note": "Single facial profile (mean L2-normalized ArcFace embedding).",
                 }
                 save_db(cfg, db, meta)
-                status_msg = f"Saved '{name}' to DB. Total identities: {len(db)}"
+                status_msg = f"Saved speaker '{name}' ({len(all_samples)} samples)."
                 print(status_msg)
                 # reload base from disk so UI matches reality
                 base_samples = load_existing_samples_from_crops(cfg, emb, person_dir)

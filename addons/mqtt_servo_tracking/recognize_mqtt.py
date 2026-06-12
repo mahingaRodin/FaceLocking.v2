@@ -52,6 +52,21 @@ if str(REPO_ROOT) not in sys.path:
 from src.camera import open_camera, read_frame
 from src.haar_5pt import align_face_5pt
 from src.onnx_providers import select_provider_interactive, get_provider_display_name
+from src.mqtt_config import (
+    DEFAULT_MOVEMENT_TOPIC,
+    DEFAULT_MQTT_BROKER,
+    DEFAULT_PYTHON_CLIENT_PREFIX,
+    DEFAULT_STATUS_TOPIC,
+)
+from src.mqtt_commands import (
+    CMD_CENTERED,
+    CMD_MOVED_LEFT,
+    CMD_MOVED_RIGHT,
+    CMD_OUT_OF_FRAME,
+    CMD_STOPPED,
+    is_tracking_command,
+)
+from src.session_log import SessionLogger
 
 # -------------------------
 # Data
@@ -519,16 +534,8 @@ def draw_text_box(
     return (text_width + padding * 2, text_height + padding * 2 + baseline)
 
 # -------------------------
-# MQTT movement control
+# MQTT movement control (BENAX assessment vocabulary)
 # -------------------------
-MOVEMENT_LEFT = "LEFT"
-MOVEMENT_RIGHT = "RIGHT"
-MOVEMENT_CENTER = "CENTER"
-MOVEMENT_SEARCH = "SEARCH"
-MOVEMENT_IDLE = "IDLE"
-DEFAULT_MQTT_BROKER = "157.173.101.159"
-DEFAULT_MOVEMENT_TOPIC = "vision/teamalpha/movement"
-DEFAULT_STATUS_TOPIC = "vision/teamalpha/status"
 
 
 def compute_face_error_x(kps: np.ndarray, frame_width: int) -> float:
@@ -542,16 +549,16 @@ def command_from_error_with_hysteresis(
     center_exit_hysteresis_px: float,
     previous_command: str,
 ) -> str:
-    # Wider threshold when leaving CENTER prevents LEFT/RIGHT oscillation around center.
-    if previous_command == MOVEMENT_CENTER:
+    # Wider threshold when leaving CENTERED prevents oscillation around center.
+    if previous_command == CMD_CENTERED:
         if abs(error_x) <= (float(deadzone_px) + float(center_exit_hysteresis_px)):
-            return MOVEMENT_CENTER
+            return CMD_CENTERED
 
     if abs(error_x) <= float(deadzone_px):
-        return MOVEMENT_CENTER
+        return CMD_CENTERED
     if error_x < 0:
-        return MOVEMENT_LEFT
-    return MOVEMENT_RIGHT
+        return CMD_MOVED_LEFT
+    return CMD_MOVED_RIGHT
 
 
 def build_dashboard_status(
@@ -563,13 +570,19 @@ def build_dashboard_status(
     fps: Optional[float],
     threshold: float,
     provider_name: str,
+    speaker_name: Optional[str] = None,
+    confidence: Optional[float] = None,
+    tracking_mode: str = "idle",
 ) -> Dict[str, object]:
     return {
         "timestamp": time.time(),
         "movement": movement_command,
+        "mode": tracking_mode,
         "error_x": round(float(movement_error_x), 2),
         "locked": face_lock is not None,
-        "target": face_lock.target_name if face_lock else None,
+        "target": face_lock.target_name if face_lock else speaker_name,
+        "speaker_id": speaker_name,
+        "confidence": round(float(confidence), 4) if confidence is not None else None,
         "locked_face_found": bool(locked_face_found),
         "faces": int(faces_count),
         "fps": round(float(fps), 2) if fps is not None else None,
@@ -632,8 +645,17 @@ class MqttMovementPublisher:
 
     def publish(self, command: str, force: bool = False):
         now = time.time()
+        # Keep ESP8266 alive during active tracking/search (extends command timeout on device).
+        active = command in {
+            CMD_MOVED_LEFT,
+            CMD_MOVED_RIGHT,
+            CMD_CENTERED,
+            CMD_OUT_OF_FRAME,
+        }
+        heartbeat_due = active and (now - self.last_publish_at) >= 0.10
         if (
             not force
+            and not heartbeat_due
             and command == self.last_command
             and (now - self.last_publish_at) < self.min_publish_interval
         ):
@@ -684,14 +706,14 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--mqtt-client-id",
-        default=f"face-lock-{int(time.time())}",
+        default=f"{DEFAULT_PYTHON_CLIENT_PREFIX}-{int(time.time())}",
         help="MQTT client id.",
     )
     parser.add_argument(
         "--deadzone-px",
         type=float,
-        default=80.0,
-        help="Horizontal pixel deadzone around frame center for CENTER command.",
+        default=55.0,
+        help="Horizontal pixel deadzone around frame center for CENTERED command.",
     )
     parser.add_argument(
         "--center-exit-hysteresis-px",
@@ -708,20 +730,20 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--command-confirm-frames",
         type=int,
-        default=2,
-        help="How many consecutive frames are needed before changing LEFT/RIGHT/CENTER.",
+        default=1,
+        help="Consecutive frames before changing MOVED_LEFT/RIGHT/CENTERED.",
     )
     parser.add_argument(
         "--search-delay-sec",
         type=float,
-        default=0.8,
-        help="Delay before sending SEARCH after the locked face is temporarily lost.",
+        default=0.25,
+        help="Brief hold before OUT_OF_FRAME search after speaker is lost.",
     )
     parser.add_argument(
         "--mqtt-min-interval",
         type=float,
-        default=0.15,
-        help="Minimum seconds between repeated identical MQTT commands.",
+        default=0.08,
+        help="Minimum seconds between identical MQTT commands (heartbeat overrides for active motion).",
     )
     parser.add_argument(
         "--mqtt-status-min-interval",
@@ -733,6 +755,34 @@ def parse_args() -> argparse.Namespace:
         "--disable-mqtt",
         action="store_true",
         help="Run face lock tracking without MQTT publishing.",
+    )
+    parser.add_argument(
+        "--camera",
+        type=int,
+        default=0,
+        help="Camera index (0=first, 1=second USB, etc.). Run: py -m src.camera --list",
+    )
+    parser.add_argument(
+        "--speaker",
+        default=None,
+        help="Enrolled speaker name to track (single-identity mode). Defaults to sole DB entry.",
+    )
+    parser.add_argument(
+        "--auto-lock",
+        action="store_true",
+        default=True,
+        help="Automatically lock onto the enrolled speaker when recognized (default: on).",
+    )
+    parser.add_argument(
+        "--no-auto-lock",
+        action="store_false",
+        dest="auto_lock",
+        help="Require manual 'l' key to lock the speaker.",
+    )
+    parser.add_argument(
+        "--no-session-log",
+        action="store_true",
+        help="Disable CSV/JSON evidence logging.",
     )
     return parser.parse_args()
 
@@ -787,23 +837,51 @@ def main():
     )
     db = load_db_npz(db_path)
     if not db:
-        print("Warning: Database is empty. Please enroll identities first.")
+        print("Warning: Database is empty. Please enroll the speaker first (py -m src.enroll).")
         det.close()
         return
+
+    speaker_name = args.speaker
+    if speaker_name is None:
+        if len(db) == 1:
+            speaker_name = next(iter(db.keys()))
+        else:
+            print("Multiple identities in database. Specify the speaker with --speaker NAME")
+            print(f"Available: {', '.join(sorted(db.keys()))}")
+            det.close()
+            return
+    elif speaker_name not in db:
+        print(f"Speaker '{speaker_name}' not found in database.")
+        print(f"Available: {', '.join(sorted(db.keys()))}")
+        det.close()
+        return
+
+    # Single-identity mode: match only the authorized speaker template.
+    db = {speaker_name: db[speaker_name]}
     
     # Default threshold 0.40 for better recall (can be adjusted with +/-)
     matcher = FaceDBMatcher(db=db, dist_thresh=0.40)
+
+    session_logger: Optional[SessionLogger] = None
+    if not args.no_session_log:
+        session_logger = SessionLogger(session_tag=f"{speaker_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+        print(f"[Log] Evidence logging: {session_logger.csv_path}")
     
     try:
-        cap = open_camera(width=1280, height=720)
+        cap = open_camera(
+            preferred_index=args.camera,
+            width=1280,
+            height=720,
+            strict=True,
+        )
     except RuntimeError as exc:
         print(exc)
         det.close()
         return
     
-    print(f"\nRecognize (multi-face) - Using {provider_name}")
-    print("Controls: q=quit, r=reload DB, +/- threshold, d=debug overlay")
-    print("          LEFT/RIGHT arrows (or a/f keys) to select face, l=lock/unlock selected face")
+    print(f"\nBENAX Single-Speaker Tracking — Speaker: {speaker_name} | {provider_name}")
+    print(f"Auto-lock: {'ON' if args.auto_lock else 'OFF (press l)'}")
+    print("Controls: q=quit, r=reload DB, +/- threshold, d=debug overlay, l=lock/unlock")
     print(
         f"MQTT movement topic: {args.mqtt_topic} @ {args.mqtt_broker}:{args.mqtt_port}"
         if not args.disable_mqtt
@@ -815,13 +893,14 @@ def main():
     frames = 0
     fps: Optional[float] = None
     show_debug = False
-    movement_command = MOVEMENT_IDLE
+    movement_command = CMD_STOPPED
     movement_error_x = 0.0
     filtered_error_x: Optional[float] = None
-    stable_track_command = MOVEMENT_CENTER
+    stable_track_command = CMD_CENTERED
     pending_track_command: Optional[str] = None
     pending_track_count = 0
     face_missing_since: Optional[float] = None
+    speaker_was_visible = False
     mqtt_publisher: Optional[MqttMovementPublisher] = None
 
     if args.disable_mqtt:
@@ -839,7 +918,7 @@ def main():
                 min_publish_interval=args.mqtt_min_interval,
                 status_min_publish_interval=args.mqtt_status_min_interval,
             )
-            mqtt_publisher.publish(MOVEMENT_IDLE, force=True)
+            mqtt_publisher.publish(CMD_STOPPED, force=True)
         except Exception as e:
             print(f"[MQTT] Failed to initialize publisher: {e}")
             mqtt_publisher = None
@@ -896,12 +975,12 @@ def main():
                 selected_face_index = None
                 potential_face_to_lock = None
                 filtered_error_x = None
-                stable_track_command = MOVEMENT_CENTER
+                stable_track_command = CMD_CENTERED
                 pending_track_command = None
                 pending_track_count = 0
                 face_missing_since = None
                 if mqtt_publisher is not None:
-                    mqtt_publisher.publish(MOVEMENT_IDLE, force=True)
+                    mqtt_publisher.publish(CMD_STOPPED, force=True)
             
             # Clean up embedding / label history for faces that disappeared
             active_face_ids = set(range(len(faces)))
@@ -915,6 +994,8 @@ def main():
 
             locked_face_found = False
             locked_face_kps: Optional[np.ndarray] = None
+            speaker_confidence = 0.0
+            auto_lock_candidate: Optional[Tuple[str, np.ndarray, np.ndarray]] = None
             
             for i, f in enumerate(faces):
                 cv2.rectangle(vis, (f.x1, f.y1), (f.x2, f.y2), (0, 255, 0), 2)
@@ -943,36 +1024,33 @@ def main():
                 
                 mr = matcher.match(emb)
 
-                # -----------------------------
-                # Label smoothing (majority vote)
-                # -----------------------------
-                raw_label = mr.name if mr.name is not None and mr.accepted else "Unknown"
-                if i not in face_label_history:
-                    face_label_history[i] = []
-                face_label_history[i].append(raw_label)
-                if len(face_label_history[i]) > label_smoothing_window:
-                    face_label_history[i].pop(0)
+                is_speaker = mr.name == speaker_name and mr.accepted
+                confidence_pct = mr.similarity * 100.0
+                if is_speaker:
+                    speaker_confidence = max(speaker_confidence, mr.similarity)
+                    if not face_lock and auto_lock_candidate is None:
+                        auto_lock_candidate = (speaker_name, emb, f.kps)
 
-                hist = face_label_history[i]
-                if hist:
-                    # Majority label in recent history
-                    uniq = set(hist)
-                    majority_label = max(uniq, key=hist.count)
-                    unknown_count = hist.count("Unknown")
-                    unknown_ratio = unknown_count / len(hist)
-
-                    # Only show a name if it dominates recent history and
-                    # there aren't too many 'Unknown' frames.
-                    if majority_label != "Unknown" and unknown_ratio < 0.5:
-                        stable_label = majority_label
-                    else:
-                        stable_label = "Unknown"
+                # Single-identity display: only the enrolled speaker gets a name.
+                if is_speaker:
+                    stable_label = speaker_name
                 else:
-                    stable_label = raw_label
+                    stable_label = "IGNORED"
+                
+                # Skip label smoothing for non-speakers
+                if is_speaker:
+                    if i not in face_label_history:
+                        face_label_history[i] = []
+                    face_label_history[i].append(stable_label)
+                    if len(face_label_history[i]) > label_smoothing_window:
+                        face_label_history[i].pop(0)
+                    hist = face_label_history[i]
+                    if hist:
+                        stable_label = max(set(hist), key=hist.count)
                 
                 # Check if this is our locked face
                 is_locked_face = False
-                if face_lock and mr.name == face_lock.target_name and mr.accepted:
+                if face_lock and is_speaker:
                     # Update face lock with new position and detect actions
                     actions = face_lock.update_position(f.kps)
                     face_lock.history.extend(actions)
@@ -982,56 +1060,33 @@ def main():
                     locked_face_found = True
                     locked_face_kps = f.kps.copy()
                 
-                # label (use smoothed/stable label for display to reduce flicker)
                 label = stable_label
                 status = " (LOCKED)" if is_locked_face else ""
                 line1 = f"{label}{status}"
-                line2 = f"dist={mr.distance:.3f} sim={mr.similarity:.3f}"
+                line2 = f"confidence={confidence_pct:.1f}%" if is_speaker else "non-speaker"
                 
-                # Determine if this face is selected for locking
-                is_selected = (selected_face_index == i) if selected_face_index is not None else False
+                is_selected = False
                 
-                # Auto-select first recognized face if no manual selection
-                if selected_face_index is None and not face_lock and mr.name and mr.accepted:
-                    selected_face_index = i
-                    is_selected = True
-                    potential_face_to_lock = (mr.name, emb, f.kps)
-                
-                # Update potential lock target if this is the selected face
-                if is_selected and not face_lock:
-                    if mr.name and mr.accepted:
-                        potential_face_to_lock = (mr.name, emb, f.kps)
-                    else:
-                        potential_face_to_lock = None
-                
-                # color and border: locked > selected > known > unknown
                 if is_locked_face:
-                    color = (255, 165, 0)  # Orange for locked face
+                    color = (255, 165, 0)
                     border_thickness = 4
                     cv2.rectangle(vis, (f.x1, f.y1), (f.x2, f.y2), color, border_thickness)
-                elif is_selected:
-                    color = (255, 255, 0)  # Cyan/Yellow for selected face
-                    border_thickness = 4
+                elif is_speaker:
+                    color = (0, 255, 0)
+                    border_thickness = 3
                     cv2.rectangle(vis, (f.x1, f.y1), (f.x2, f.y2), color, border_thickness)
-                    # Draw selection indicator
-                    cv2.circle(vis, (f.x1 + 15, f.y1 + 15), 8, color, -1)
-                    draw_text_with_shadow(vis, "SELECTED", (f.x1, f.y2 + 25), 0.65, color, 1, font=cv2.FONT_HERSHEY_DUPLEX)
                 else:
-                    color = (0, 255, 0) if mr.accepted else (0, 0, 255)
-                    border_thickness = 2
+                    color = (128, 128, 128)
+                    border_thickness = 1
                     cv2.rectangle(vis, (f.x1, f.y1), (f.x2, f.y2), color, border_thickness)
+                    draw_text_with_shadow(
+                        vis, "IGNORED", (f.x1, f.y2 + 20), 0.6, color, 1, font=cv2.FONT_HERSHEY_DUPLEX
+                    )
                 
-                # Draw name label with better font and shadow
                 draw_text_with_shadow(vis, line1, (f.x1, max(0, f.y1 - 28)), 0.85, color, 1, font=cv2.FONT_HERSHEY_DUPLEX)
                 draw_text_with_shadow(vis, line2, (f.x1, max(0, f.y1 - 6)), 0.65, color, 1, font=cv2.FONT_HERSHEY_DUPLEX)
                 
-                # Show lock hint for selected face
-                if is_selected and not face_lock and potential_face_to_lock:
-                    hint_text = f"Press 'l' to lock {potential_face_to_lock[0]}"
-                    draw_text_with_shadow(vis, hint_text, (f.x1, f.y2 + 45), 0.65, (255, 255, 0), 1, font=cv2.FONT_HERSHEY_DUPLEX)
-                
-                # aligned preview thumbnails (stack)
-                if y0 + thumb <= h and shown < 4:
+                if y0 + thumb <= h and shown < 4 and is_speaker:
                     vis[y0:y0 + thumb, x0:x0 + thumb] = aligned
                     draw_text_with_shadow(
                         vis,
@@ -1049,8 +1104,57 @@ def main():
                     dbg = f"kpsLeye=({f.kps[0,0]:.0f},{f.kps[0,1]:.0f})"
                     draw_text_with_shadow(vis, dbg, (10, h - 20), 0.65, (255, 255, 255), 1, font=cv2.FONT_HERSHEY_DUPLEX)
 
+            # Auto-lock onto the enrolled speaker (single-identity mode)
+            if args.auto_lock and not face_lock and auto_lock_candidate is not None:
+                name, emb, kps = auto_lock_candidate
+                face_lock = FaceLock(target_name=name, target_emb=emb, last_seen=current_time)
+                face_lock.update_position(kps)
+                face_lock.history.append(Action(
+                    ActionType.FACE_LOCKED, current_time, f"Auto-locked speaker: {name}"
+                ))
+                filtered_error_x = None
+                stable_track_command = CMD_CENTERED
+                pending_track_command = None
+                pending_track_count = 0
+                face_missing_since = None
+                print(f"[SpeakerLock] Auto-locked onto {name}")
+                if session_logger is not None:
+                    session_logger.log_event(
+                        "SPEAKER_AUTO_LOCKED",
+                        speaker_id=name,
+                        confidence=speaker_confidence,
+                        motor_command=CMD_CENTERED,
+                        locked=True,
+                        speaker_visible=True,
+                    )
+            elif not face_lock and auto_lock_candidate is not None:
+                potential_face_to_lock = auto_lock_candidate
+
             # Movement command for ESP servo
+            tracking_mode = "idle"
             if face_lock and locked_face_found and locked_face_kps is not None:
+                tracking_mode = "tracking"
+                if not speaker_was_visible:
+                    filtered_error_x = compute_face_error_x(locked_face_kps, frame_width=w)
+                    stable_track_command = command_from_error_with_hysteresis(
+                        error_x=float(filtered_error_x),
+                        deadzone_px=args.deadzone_px,
+                        center_exit_hysteresis_px=args.center_exit_hysteresis_px,
+                        previous_command=CMD_CENTERED,
+                    )
+                    pending_track_command = None
+                    pending_track_count = 0
+                    print(f"[SpeakerLock] Re-acquired {speaker_name} — tracking")
+                    if session_logger is not None:
+                        session_logger.log_event(
+                            "SPEAKER_REACQUIRED",
+                            speaker_id=speaker_name,
+                            confidence=speaker_confidence,
+                            motor_command=stable_track_command,
+                            locked=True,
+                            speaker_visible=True,
+                        )
+                speaker_was_visible = True
                 face_missing_since = None
                 raw_error_x = compute_face_error_x(locked_face_kps, frame_width=w)
                 if filtered_error_x is None:
@@ -1085,21 +1189,38 @@ def main():
 
                 movement_command = stable_track_command
             elif face_lock:
+                tracking_mode = "searching"
+                speaker_was_visible = False
                 if face_missing_since is None:
                     face_missing_since = current_time
+                    if session_logger is not None:
+                        session_logger.log_event(
+                            "SPEAKER_OCCLUDED",
+                            speaker_id=speaker_name,
+                            confidence=speaker_confidence,
+                            motor_command=CMD_CENTERED,
+                            locked=True,
+                            speaker_visible=False,
+                            faces_detected=len(faces),
+                        )
                 lost_for = current_time - face_missing_since
                 if lost_for < args.search_delay_sec:
-                    movement_command = MOVEMENT_CENTER
+                    movement_command = CMD_CENTERED
                 else:
-                    movement_command = MOVEMENT_SEARCH
+                    movement_command = CMD_OUT_OF_FRAME
+                movement_error_x = 0.0
+            elif args.auto_lock:
+                tracking_mode = "searching"
+                movement_command = CMD_OUT_OF_FRAME
                 movement_error_x = 0.0
             else:
+                tracking_mode = "idle"
                 filtered_error_x = None
-                stable_track_command = MOVEMENT_CENTER
+                stable_track_command = CMD_CENTERED
                 pending_track_command = None
                 pending_track_count = 0
                 face_missing_since = None
-                movement_command = MOVEMENT_IDLE
+                movement_command = CMD_STOPPED
                 movement_error_x = 0.0
 
             if mqtt_publisher is not None:
@@ -1114,46 +1235,55 @@ def main():
                         fps=fps,
                         threshold=matcher.dist_thresh,
                         provider_name=provider_name,
+                        speaker_name=speaker_name,
+                        confidence=speaker_confidence if locked_face_found else None,
+                        tracking_mode=tracking_mode,
                     )
+                )
+
+            if session_logger is not None:
+                session_logger.log(
+                    speaker_id=speaker_name,
+                    confidence=speaker_confidence,
+                    motor_command=movement_command,
+                    error_x_px=movement_error_x,
+                    faces_detected=len(faces),
+                    speaker_visible=locked_face_found,
+                    locked=face_lock is not None,
                 )
             
             # Draw UI elements with proper spacing and modern styling
             y_offset = 35
             
-            # Main header with background box
-            header = f"IDs: {len(matcher._names)} | Threshold: {matcher.dist_thresh:.2f}"
+            header = f"Speaker: {speaker_name} | Threshold: {matcher.dist_thresh:.2f}"
+            if locked_face_found:
+                header += f" | Confidence: {speaker_confidence * 100:.1f}%"
             if fps is not None:
                 header += f" | FPS: {fps:.1f}"
             draw_text_box(vis, header, (12, y_offset), 0.75, (200, 255, 200), (20, 20, 20), 0.75, 6, cv2.FONT_HERSHEY_DUPLEX)
             y_offset += 40
 
-            movement_text = f"MQTT movement: {movement_command}"
-            if movement_command in (MOVEMENT_LEFT, MOVEMENT_RIGHT, MOVEMENT_CENTER):
+            movement_text = f"Motor command: {movement_command}"
+            if is_tracking_command(movement_command):
                 movement_text += f" (err_x={movement_error_x:+.1f}px)"
             draw_text_with_shadow(vis, movement_text, (12, y_offset), 0.62, (180, 220, 255), 1, font=cv2.FONT_HERSHEY_DUPLEX)
             y_offset += 28
             
-            # Lock status with enhanced styling
             if face_lock:
-                status_text = f"🔒 LOCKED ON: {face_lock.target_name} (Frames: {face_lock.consecutive_frames})"
+                status_text = f"SPEAKER LOCK: {face_lock.target_name} (frames {face_lock.consecutive_frames})"
                 draw_text_box(vis, status_text, (12, y_offset), 0.85, (255, 200, 100), (40, 20, 0), 0.8, 8, cv2.FONT_HERSHEY_DUPLEX)
                 y_offset += 40
-                
-                # Last action
                 if face_lock.history and len(face_lock.history) > 0:
                     last_action = face_lock.history[-1]
-                    action_text = f"Last Action: {last_action.type.name} - {last_action.details}"
+                    action_text = f"Last event: {last_action.type.name} - {last_action.details}"
                     draw_text_with_shadow(vis, action_text, (12, h - 25), 0.65, (200, 255, 255), 1, font=cv2.FONT_HERSHEY_DUPLEX)
             else:
-                if len(faces) > 1:
-                    if selected_face_index is not None and selected_face_index < len(faces):
-                        status_text = f"👤 Selected face {selected_face_index + 1}/{len(faces)} | ← → to change | 'l' to lock"
-                    else:
-                        status_text = f"👥 {len(faces)} faces detected | ← → to select | 'l' to lock"
-                elif len(faces) == 1:
-                    status_text = f"👤 Press 'l' to lock the recognized face"
+                if auto_lock_candidate:
+                    status_text = "Searching for enrolled speaker..."
+                elif len(faces) > 0:
+                    status_text = f"{len(faces)} face(s) — non-speaker faces ignored"
                 else:
-                    status_text = f"🔍 No faces detected"
+                    status_text = "No faces detected"
                 draw_text_box(vis, status_text, (12, y_offset), 0.75, (200, 255, 200), (0, 40, 0), 0.7, 6, cv2.FONT_HERSHEY_DUPLEX)
                 y_offset += 40
             
@@ -1190,8 +1320,13 @@ def main():
             if key == ord("q"):  # Quit
                 break
             elif key == ord("r"):  # Reload DB
-                matcher.reload_from(db_path)
-                print(f"[recognize] reloaded DB: {len(matcher._names)} identities")
+                full_db = load_db_npz(db_path)
+                if speaker_name in full_db:
+                    matcher.db = {speaker_name: full_db[speaker_name]}
+                    matcher._rebuild()
+                    print(f"[recognize] reloaded speaker template: {speaker_name}")
+                else:
+                    print(f"[recognize] speaker '{speaker_name}' not found after reload")
             elif key in (ord("+"), ord("=")):  # Increase threshold
                 matcher.dist_thresh = float(min(1.20, matcher.dist_thresh + 0.01))
                 print(f"[recognize] thr(dist)={matcher.dist_thresh:.2f} (sim~{1.0-matcher.dist_thresh:.2f})")
@@ -1209,12 +1344,12 @@ def main():
                     selected_face_index = None
                     potential_face_to_lock = None
                     filtered_error_x = None
-                    stable_track_command = MOVEMENT_CENTER
+                    stable_track_command = CMD_CENTERED
                     pending_track_command = None
                     pending_track_count = 0
                     face_missing_since = None
                     if mqtt_publisher is not None:
-                        mqtt_publisher.publish(MOVEMENT_IDLE, force=True)
+                        mqtt_publisher.publish(CMD_STOPPED, force=True)
                 # Only allow locking if we have a selected recognized face
                 elif potential_face_to_lock and potential_face_to_lock[0] is not None:
                     name, emb, kps = potential_face_to_lock
@@ -1230,21 +1365,32 @@ def main():
                         f"Face locked: {name}"
                     ))
                     filtered_error_x = None
-                    stable_track_command = MOVEMENT_CENTER
+                    stable_track_command = CMD_CENTERED
                     pending_track_command = None
                     pending_track_count = 0
                     face_missing_since = None
                     print(f"[FaceLock] Locked onto {name} (face {selected_face_index + 1 if selected_face_index is not None else '?'})")
                     # Keep selection for visual feedback, but locking is done
             
-            cv2.imshow("Face Recognition - Press 'q' to quit", vis)
+            cv2.imshow("BENAX Speaker Tracking - Press 'q' to quit", vis)
     finally:
+        if face_lock and face_lock.history:
+            save_action_history(face_lock.target_name, face_lock.history)
+        if session_logger is not None:
+            session_logger.log_event(
+                "SESSION_END",
+                speaker_id=speaker_name,
+                motor_command=CMD_STOPPED,
+                locked=face_lock is not None,
+            )
+            print(f"[Log] {session_logger.summary()}")
+            session_logger.close()
         if mqtt_publisher is not None:
-            mqtt_publisher.publish(MOVEMENT_IDLE, force=True)
+            mqtt_publisher.publish(CMD_STOPPED, force=True)
             mqtt_publisher.publish_status(
                 {
                     "timestamp": time.time(),
-                    "movement": MOVEMENT_IDLE,
+                    "movement": CMD_STOPPED,
                     "error_x": 0.0,
                     "locked": False,
                     "target": None,

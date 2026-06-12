@@ -1,5 +1,6 @@
+import argparse
 import sys
-from typing import Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -40,20 +41,55 @@ def _warmup_camera(cap: cv2.VideoCapture, frames: int = 8) -> None:
         cap.retrieve()
 
 
+def probe_cameras(max_index: int = 6) -> List[Tuple[int, int, int]]:
+    """
+    Return working camera indices as (index, width, height).
+    Useful to find which index is the external USB camera.
+    """
+    backend = _capture_backend()
+    found: List[Tuple[int, int, int]] = []
+    for idx in range(max_index):
+        cap = cv2.VideoCapture(idx, backend)
+        if not cap.isOpened():
+            cap.release()
+            continue
+        ok, frame = read_frame(cap, retries=3)
+        if ok and frame is not None:
+            h, w = frame.shape[:2]
+            found.append((idx, w, h))
+        cap.release()
+    return found
+
+
+def print_camera_list(max_index: int = 6) -> None:
+    cameras = probe_cameras(max_index=max_index)
+    if not cameras:
+        print("No cameras found. Check USB connection and Windows camera privacy settings.")
+        return
+    print("Available cameras:")
+    for idx, w, h in cameras:
+        print(f"  index {idx}: {w}x{h}")
+
+
 def open_camera(
     preferred_index: int = 0,
     fallbacks: Sequence[int] = (0, 1, 2),
     width: Optional[int] = None,
     height: Optional[int] = None,
+    strict: bool = False,
 ) -> cv2.VideoCapture:
     """
     Open the first camera that can read a frame.
     Tries preferred_index first, then other indices in fallbacks.
+    If strict=True, only preferred_index is used (for --camera selection).
     """
-    indices: list[int] = []
-    for idx in (preferred_index, *fallbacks):
-        if idx not in indices:
-            indices.append(idx)
+    if strict:
+        indices = [preferred_index]
+    else:
+        indices = []
+        for idx in (preferred_index, *fallbacks):
+            if idx not in indices:
+                indices.append(idx)
 
     backend = _capture_backend()
     last_error = ""
@@ -93,7 +129,32 @@ def open_camera(
 
 
 def main():
-    cap = open_camera(width=1280, height=720)
+    parser = argparse.ArgumentParser(description="Test webcam or list camera indices.")
+    parser.add_argument(
+        "--list",
+        action="store_true",
+        help="List working camera indices and exit.",
+    )
+    parser.add_argument(
+        "--camera",
+        type=int,
+        default=0,
+        help="Camera index to open (default: 0). Use --list to discover indices.",
+    )
+    parser.add_argument("--width", type=int, default=1280)
+    parser.add_argument("--height", type=int, default=720)
+    args = parser.parse_args()
+
+    if args.list:
+        print_camera_list()
+        return
+
+    cap = open_camera(
+        preferred_index=args.camera,
+        width=args.width,
+        height=args.height,
+        strict=True,
+    )
     print("Camera test. Press 'q' to quit.")
 
     try:

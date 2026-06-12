@@ -1,7 +1,0 @@
-2026-06-11 22:38:11.404570 - FACE_LOCKED: Face locked: Rodin
-2026-06-11 22:38:12.176409 - SMILE: Smile detected (ratio: 24.36)
-2026-06-11 22:38:14.764447 - SMILE: Smile detected (ratio: 47.22)
-2026-06-11 22:38:16.128209 - SMILE: Smile detected (ratio: 41.48)
-2026-06-11 22:38:16.589166 - SMILE: Smile detected (ratio: 43.73)
-2026-06-11 22:38:18.183748 - SMILE: Smile detected (ratio: 57.61)
-2026-06-11 22:38:19.618923 - SMILE: Smile detected (ratio: 494.25)

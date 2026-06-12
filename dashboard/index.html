@@ -3,27 +3,26 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Vision Control - Face Servo MQTT Dashboard</title>
+    <title>ARISE — Solo Leveling Tracker</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
     <style>
         :root {
-            --bg: #101114;
-            --panel: #f6f0e8;
-            --panel-2: #e8eef0;
-            --ink: #15171a;
-            --muted: #6d747c;
-            --line: rgba(21, 23, 26, 0.16);
-            --green: #1f9d63;
-            --amber: #d5891d;
-            --blue: #2f6fd6;
-            --red: #ca3f3f;
-            --steel: #78818b;
-            --radius: 8px;
-            --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
-            --sans: "Plus Jakarta Sans", system-ui, sans-serif;
+            --void: #05060f;
+            --void-2: #0a0e1f;
+            --panel: rgba(12, 18, 40, 0.82);
+            --line: rgba(120, 180, 255, 0.18);
+            --cyan: #5ce1ff;
+            --purple: #8b5cf6;
+            --gold: #f5c451;
+            --green: #3dffab;
+            --amber: #ffb347;
+            --red: #ff4d6d;
+            --muted: #7a8ba8;
+            --text: #e8f0ff;
+            --glow: 0 0 24px rgba(92, 225, 255, 0.35);
         }
 
         * { box-sizing: border-box; }
@@ -31,157 +30,260 @@
         body {
             margin: 0;
             min-height: 100vh;
-            font-family: var(--sans);
-            color: var(--ink);
+            font-family: "Rajdhani", system-ui, sans-serif;
+            color: var(--text);
             background:
-                linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px),
-                linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
-                var(--bg);
-            background-size: 40px 40px;
+                radial-gradient(circle at 15% 10%, rgba(139, 92, 246, 0.22), transparent 28%),
+                radial-gradient(circle at 85% 0%, rgba(92, 225, 255, 0.16), transparent 24%),
+                radial-gradient(circle at 50% 100%, rgba(61, 255, 171, 0.08), transparent 30%),
+                linear-gradient(180deg, var(--void) 0%, var(--void-2) 100%);
         }
 
         .shell {
-            width: min(1180px, calc(100% - 32px));
+            width: min(1240px, calc(100% - 28px));
             margin: 0 auto;
-            padding: 24px 0;
+            padding: 22px 0 40px;
         }
 
         header {
-            display: grid;
-            grid-template-columns: 1fr auto;
-            gap: 16px;
+            display: flex;
+            justify-content: space-between;
             align-items: center;
-            color: #f7f2ea;
-            margin-bottom: 18px;
+            gap: 16px;
+            margin-bottom: 22px;
+            flex-wrap: wrap;
         }
 
-        h1 {
+        .brand h1 {
             margin: 0;
-            font-size: clamp(1.7rem, 4vw, 3.8rem);
-            line-height: 0.95;
-            letter-spacing: 0;
+            font-family: "Orbitron", sans-serif;
+            font-size: clamp(1.5rem, 4vw, 2.6rem);
+            letter-spacing: 0.18em;
+            font-weight: 900;
+            background: linear-gradient(90deg, var(--cyan), var(--purple), var(--gold));
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+            text-shadow: 0 0 30px rgba(92, 225, 255, 0.15);
         }
 
-        .subtitle {
-            margin-top: 8px;
-            color: rgba(247, 242, 234, 0.68);
-            font-family: var(--mono);
-            font-size: 0.82rem;
+        .brand p {
+            margin: 6px 0 0;
+            color: var(--muted);
+            font-size: 0.95rem;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
         }
 
-        .pill {
+        .status-pill {
             display: inline-flex;
             align-items: center;
             gap: 10px;
-            min-width: 132px;
-            justify-content: center;
-            padding: 10px 12px;
-            border: 1px solid rgba(247, 242, 234, 0.28);
+            padding: 10px 16px;
             border-radius: 999px;
-            color: #f7f2ea;
-            font-family: var(--mono);
-            font-size: 0.78rem;
-            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid var(--line);
+            background: rgba(255,255,255,0.03);
+            backdrop-filter: blur(8px);
+            font-family: "Orbitron", sans-serif;
+            font-size: 0.72rem;
+            letter-spacing: 0.12em;
         }
 
         .dot {
-            width: 9px;
-            height: 9px;
+            width: 10px;
+            height: 10px;
             border-radius: 50%;
-            background: var(--steel);
+            background: var(--muted);
         }
 
-        .connected .dot { background: var(--green); box-shadow: 0 0 0 4px rgba(31, 157, 99, 0.16); }
-        .connecting .dot { background: var(--amber); }
+        .connected .dot { background: var(--green); box-shadow: var(--glow); }
+        .connecting .dot { background: var(--gold); animation: pulse 1s infinite; }
         .offline .dot { background: var(--red); }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.35; }
+        }
 
         .grid {
             display: grid;
-            grid-template-columns: 1.2fr 0.8fr;
-            gap: 14px;
+            grid-template-columns: 1.35fr 0.9fr;
+            gap: 16px;
         }
 
         .panel {
+            position: relative;
+            overflow: hidden;
+            border: 1px solid var(--line);
+            border-radius: 18px;
+            padding: 20px;
             background: var(--panel);
-            border: 1px solid rgba(255, 255, 255, 0.18);
-            border-radius: var(--radius);
-            padding: 18px;
-            box-shadow: 0 16px 48px rgba(0, 0, 0, 0.28);
+            backdrop-filter: blur(14px);
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.05), 0 20px 60px rgba(0,0,0,0.35);
         }
 
-        .panel.blue { background: var(--panel-2); }
+        .panel::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(135deg, rgba(92,225,255,0.05), transparent 40%, rgba(139,92,246,0.06));
+            pointer-events: none;
+        }
+
+        .panel > * { position: relative; z-index: 1; }
 
         .panel-title {
             display: flex;
             justify-content: space-between;
-            gap: 12px;
             align-items: center;
-            margin-bottom: 18px;
+            margin-bottom: 16px;
             color: var(--muted);
-            font-family: var(--mono);
-            font-size: 0.76rem;
+            font-size: 0.78rem;
+            letter-spacing: 0.16em;
             text-transform: uppercase;
         }
 
-        .movement {
+        .hero-row {
             display: grid;
-            grid-template-columns: 1fr auto;
-            gap: 18px;
-            align-items: end;
+            grid-template-columns: 180px 1fr;
+            gap: 20px;
+            align-items: center;
         }
 
-        .movement-value {
-            font-family: var(--mono);
-            font-size: clamp(3rem, 14vw, 8.6rem);
-            line-height: 0.85;
-            font-weight: 600;
-            letter-spacing: 0;
+        .radar {
+            position: relative;
+            width: 180px;
+            height: 180px;
+            margin: 0 auto;
         }
 
-        .movement-value.LEFT { color: var(--amber); }
-        .movement-value.RIGHT { color: var(--blue); }
-        .movement-value.CENTER { color: var(--green); }
-        .movement-value.SEARCH { color: var(--red); }
-        .movement-value.IDLE { color: var(--steel); }
+        .radar-ring,
+        .radar-core {
+            position: absolute;
+            inset: 0;
+            border-radius: 50%;
+        }
+
+        .radar-ring {
+            border: 1px solid rgba(92, 225, 255, 0.25);
+            box-shadow: inset 0 0 30px rgba(92, 225, 255, 0.08);
+        }
+
+        .radar-ring.scan::after {
+            content: "";
+            position: absolute;
+            inset: -2px;
+            border-radius: 50%;
+            border: 2px solid transparent;
+            border-top-color: var(--cyan);
+            animation: spin 1.2s linear infinite;
+        }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .radar-core {
+            inset: 18px;
+            display: grid;
+            place-items: center;
+            background: radial-gradient(circle, rgba(92,225,255,0.12), rgba(5,6,15,0.9));
+            border: 1px solid rgba(255,255,255,0.08);
+        }
+
+        .mode-label {
+            font-family: "Orbitron", sans-serif;
+            font-size: 0.68rem;
+            letter-spacing: 0.14em;
+            color: var(--muted);
+        }
+
+        .mode-value {
+            font-family: "Orbitron", sans-serif;
+            font-size: 1rem;
+            font-weight: 700;
+            margin-top: 6px;
+            color: var(--cyan);
+        }
+
+        .command-display {
+            font-family: "Orbitron", sans-serif;
+            font-size: clamp(1.6rem, 5vw, 3.2rem);
+            line-height: 1;
+            font-weight: 900;
+            letter-spacing: 0.06em;
+            word-break: break-word;
+        }
+
+        .command-display.MOVED_LEFT, .command-display.LEFT { color: var(--amber); text-shadow: 0 0 20px rgba(255,179,71,0.35); }
+        .command-display.MOVED_RIGHT, .command-display.RIGHT { color: var(--cyan); text-shadow: 0 0 20px rgba(92,225,255,0.35); }
+        .command-display.CENTERED, .command-display.CENTER { color: var(--green); text-shadow: 0 0 20px rgba(61,255,171,0.35); }
+        .command-display.OUT_OF_FRAME, .command-display.SEARCH { color: var(--red); text-shadow: 0 0 20px rgba(255,77,109,0.35); animation: flicker 1.4s ease-in-out infinite; }
+        .command-display.STOPPED, .command-display.IDLE { color: var(--muted); }
+
+        @keyframes flicker {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.72; }
+        }
+
+        .confidence-bar {
+            margin-top: 18px;
+            height: 10px;
+            border-radius: 999px;
+            background: rgba(255,255,255,0.06);
+            overflow: hidden;
+        }
+
+        .confidence-fill {
+            height: 100%;
+            width: 0%;
+            border-radius: inherit;
+            background: linear-gradient(90deg, var(--purple), var(--cyan), var(--green));
+            transition: width 220ms ease;
+            box-shadow: 0 0 16px rgba(92,225,255,0.45);
+        }
 
         .servo-track {
             position: relative;
-            height: 16px;
-            margin-top: 26px;
+            height: 12px;
+            margin-top: 22px;
             border-radius: 999px;
-            background: rgba(21, 23, 26, 0.16);
-            overflow: hidden;
+            background: rgba(255,255,255,0.06);
+            overflow: visible;
         }
 
         .servo-track::before {
             content: "";
             position: absolute;
-            inset: 0 50%;
-            border-left: 2px solid rgba(21, 23, 26, 0.3);
+            left: 50%;
+            top: -6px;
+            bottom: -6px;
+            width: 2px;
+            background: rgba(92,225,255,0.45);
+            transform: translateX(-50%);
         }
 
         .servo-knob {
             position: absolute;
             top: 50%;
             left: 50%;
-            width: 34px;
-            height: 34px;
+            width: 28px;
+            height: 28px;
             border-radius: 50%;
-            background: var(--steel);
-            border: 4px solid var(--panel);
             transform: translate(-50%, -50%);
+            background: var(--purple);
+            border: 3px solid rgba(255,255,255,0.85);
+            box-shadow: 0 0 18px rgba(139,92,246,0.55);
             transition: left 180ms ease, background 180ms ease;
         }
 
-        .servo-knob.LEFT { left: 16%; background: var(--amber); }
-        .servo-knob.RIGHT { left: 84%; background: var(--blue); }
-        .servo-knob.CENTER { left: 50%; background: var(--green); }
-        .servo-knob.SEARCH { left: 50%; background: var(--red); animation: scan 1.1s ease-in-out infinite; }
-        .servo-knob.IDLE { left: 50%; background: var(--steel); }
+        .servo-knob.MOVED_LEFT, .servo-knob.LEFT { left: 12%; background: var(--amber); }
+        .servo-knob.MOVED_RIGHT, .servo-knob.RIGHT { left: 88%; background: var(--cyan); }
+        .servo-knob.CENTERED, .servo-knob.CENTER { left: 50%; background: var(--green); }
+        .servo-knob.OUT_OF_FRAME, .servo-knob.SEARCH { left: 50%; background: var(--red); animation: scanKnob 1.1s ease-in-out infinite; }
+        .servo-knob.STOPPED, .servo-knob.IDLE { left: 50%; background: var(--muted); }
 
-        @keyframes scan {
-            0%, 100% { left: 18%; }
-            50% { left: 82%; }
+        @keyframes scanKnob {
+            0%, 100% { left: 14%; }
+            50% { left: 86%; }
         }
 
         .metrics {
@@ -192,82 +294,99 @@
         }
 
         .metric {
-            min-height: 86px;
-            border: 1px solid var(--line);
-            border-radius: var(--radius);
             padding: 12px;
-            background: rgba(255, 255, 255, 0.42);
+            border-radius: 14px;
+            border: 1px solid var(--line);
+            background: rgba(255,255,255,0.03);
         }
 
         .metric span {
             display: block;
             color: var(--muted);
-            font-family: var(--mono);
-            font-size: 0.7rem;
+            font-size: 0.72rem;
+            letter-spacing: 0.12em;
             text-transform: uppercase;
-            margin-bottom: 10px;
+            margin-bottom: 8px;
         }
 
         .metric strong {
-            display: block;
-            font-family: var(--mono);
-            font-size: 1.15rem;
-            overflow-wrap: anywhere;
+            font-family: "Orbitron", sans-serif;
+            font-size: 1.05rem;
+            color: var(--text);
+        }
+
+        .lock-card {
+            padding: 18px;
+            border-radius: 16px;
+            border: 1px solid var(--line);
+            background: rgba(255,255,255,0.03);
+            margin-bottom: 16px;
+        }
+
+        .lock-card.locked {
+            border-color: rgba(61, 255, 171, 0.45);
+            box-shadow: inset 0 0 30px rgba(61, 255, 171, 0.08);
+        }
+
+        .lock-card.searching {
+            border-color: rgba(255, 77, 109, 0.45);
+            box-shadow: inset 0 0 30px rgba(255, 77, 109, 0.08);
         }
 
         .lock-state {
-            font-size: clamp(2rem, 8vw, 4.4rem);
-            line-height: 0.95;
+            font-family: "Orbitron", sans-serif;
+            font-size: clamp(1.4rem, 4vw, 2.2rem);
             font-weight: 700;
-            margin: 10px 0 14px;
+            margin: 0 0 8px;
         }
 
         .target-name {
-            min-height: 38px;
             color: var(--muted);
-            font-family: var(--mono);
-            overflow-wrap: anywhere;
+            font-size: 1.05rem;
+            letter-spacing: 0.06em;
         }
 
         .controls {
             display: grid;
             gap: 10px;
-            margin-top: 16px;
         }
 
         label {
             display: grid;
             gap: 6px;
             color: var(--muted);
-            font-family: var(--mono);
-            font-size: 0.7rem;
+            font-size: 0.72rem;
+            letter-spacing: 0.12em;
             text-transform: uppercase;
         }
 
         input {
             width: 100%;
-            min-height: 40px;
+            min-height: 42px;
             border: 1px solid var(--line);
-            border-radius: var(--radius);
-            padding: 9px 10px;
-            background: rgba(255,255,255,0.58);
-            color: var(--ink);
-            font-family: var(--mono);
-            font-size: 0.82rem;
+            border-radius: 12px;
+            padding: 10px 12px;
+            background: rgba(0,0,0,0.25);
+            color: var(--text);
+            font-family: "Rajdhani", sans-serif;
+            font-size: 0.95rem;
         }
 
         button {
-            min-height: 42px;
+            min-height: 44px;
             border: 0;
-            border-radius: var(--radius);
-            background: var(--ink);
-            color: #fffaf1;
-            font-family: var(--mono);
-            font-weight: 600;
+            border-radius: 12px;
             cursor: pointer;
+            font-family: "Orbitron", sans-serif;
+            font-size: 0.78rem;
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+            color: var(--void);
+            background: linear-gradient(90deg, var(--cyan), var(--purple));
+            box-shadow: var(--glow);
         }
 
-        button:hover { filter: brightness(1.12); }
+        button:hover { filter: brightness(1.08); }
 
         .log {
             list-style: none;
@@ -275,49 +394,39 @@
             padding: 0;
             display: grid;
             gap: 8px;
-            max-height: 360px;
+            max-height: 320px;
             overflow: auto;
         }
 
         .log li {
             display: grid;
-            grid-template-columns: 76px 1fr;
+            grid-template-columns: 72px 1fr;
             gap: 10px;
-            padding: 10px;
+            padding: 10px 12px;
+            border-radius: 12px;
             border: 1px solid var(--line);
-            border-radius: var(--radius);
-            background: rgba(255,255,255,0.38);
-            font-family: var(--mono);
-            font-size: 0.78rem;
+            background: rgba(255,255,255,0.03);
+            font-size: 0.88rem;
         }
 
-        .time { color: var(--muted); }
+        .time { color: var(--muted); font-family: "Orbitron", sans-serif; font-size: 0.68rem; }
 
-        @media (max-width: 860px) {
-            header,
-            .grid,
-            .movement {
-                grid-template-columns: 1fr;
-            }
+        .span-2 { grid-column: 1 / -1; }
 
-            .metrics { grid-template-columns: repeat(2, 1fr); }
-        }
-
-        @media (max-width: 520px) {
-            .shell { width: min(100% - 20px, 1180px); padding-top: 16px; }
-            .panel { padding: 14px; }
-            .metrics { grid-template-columns: 1fr; }
+        @media (max-width: 900px) {
+            .grid, .hero-row, .metrics { grid-template-columns: 1fr; }
+            .radar { margin-bottom: 8px; }
         }
     </style>
 </head>
 <body>
     <main class="shell">
         <header>
-            <div>
-                <h1>Vision Control</h1>
-                <div class="subtitle">MQTT live feed - vision/teamalpha</div>
+            <div class="brand">
+                <h1>ARISE</h1>
+                <p>Solo Leveling · arise/solo-leveling</p>
             </div>
-            <div id="connectionPill" class="pill connecting">
+            <div id="connectionPill" class="status-pill connecting">
                 <span class="dot"></span>
                 <span id="connectionText">Connecting</span>
             </div>
@@ -326,69 +435,68 @@
         <section class="grid">
             <div class="panel">
                 <div class="panel-title">
-                    <span>Servo command</span>
-                    <span id="lastSeen">No messages</span>
+                    <span>Hunter tracking system</span>
+                    <span id="lastSeen">Awaiting signal</span>
                 </div>
-                <div class="movement">
-                    <div id="movementValue" class="movement-value IDLE">IDLE</div>
-                    <div class="metric">
-                        <span>Messages</span>
-                        <strong id="messageCount">0</strong>
+
+                <div class="hero-row">
+                    <div class="radar">
+                        <div id="radarRing" class="radar-ring"></div>
+                        <div class="radar-core">
+                            <div style="text-align:center">
+                                <div class="mode-label">Mode</div>
+                                <div id="modeValue" class="mode-value">IDLE</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div>
+                        <div class="panel-title" style="margin-bottom:8px">
+                            <span>Motor command</span>
+                            <span id="messageCount">0 msgs</span>
+                        </div>
+                        <div id="movementValue" class="command-display STOPPED">STOPPED</div>
+                        <div class="confidence-bar" aria-hidden="true">
+                            <div id="confidenceFill" class="confidence-fill"></div>
+                        </div>
+                        <div style="margin-top:8px;color:var(--muted);font-size:0.92rem">
+                            Confidence: <strong id="confidenceValue">—</strong>
+                        </div>
                     </div>
                 </div>
+
                 <div class="servo-track" aria-hidden="true">
-                    <div id="servoKnob" class="servo-knob IDLE"></div>
+                    <div id="servoKnob" class="servo-knob STOPPED"></div>
                 </div>
 
                 <div class="metrics">
-                    <div class="metric">
-                        <span>Faces</span>
-                        <strong id="facesValue">0</strong>
-                    </div>
-                    <div class="metric">
-                        <span>Error X</span>
-                        <strong id="errorValue">0 px</strong>
-                    </div>
-                    <div class="metric">
-                        <span>FPS</span>
-                        <strong id="fpsValue">-</strong>
-                    </div>
-                    <div class="metric">
-                        <span>Threshold</span>
-                        <strong id="thresholdValue">-</strong>
-                    </div>
+                    <div class="metric"><span>Faces</span><strong id="facesValue">0</strong></div>
+                    <div class="metric"><span>Error X</span><strong id="errorValue">0 px</strong></div>
+                    <div class="metric"><span>FPS</span><strong id="fpsValue">—</strong></div>
+                    <div class="metric"><span>Threshold</span><strong id="thresholdValue">—</strong></div>
                 </div>
             </div>
 
-            <aside class="panel blue">
+            <aside class="panel">
                 <div class="panel-title">
-                    <span>Face lock</span>
-                    <span id="providerValue">-</span>
+                    <span>Speaker lock</span>
+                    <span id="providerValue">—</span>
                 </div>
-                <div id="lockState" class="lock-state">Unlocked</div>
-                <div id="targetName" class="target-name">Target: none</div>
-
+                <div id="lockCard" class="lock-card">
+                    <div id="lockState" class="lock-state">Unlocked</div>
+                    <div id="targetName" class="target-name">Target: none</div>
+                </div>
                 <div class="controls">
-                    <label>
-                        MQTT WebSocket URL
-                        <input id="wsUrlInput" type="text" value="ws://157.173.101.159:9001">
-                    </label>
-                    <label>
-                        Movement topic
-                        <input id="movementTopicInput" type="text" value="vision/teamalpha/movement">
-                    </label>
-                    <label>
-                        Status topic
-                        <input id="statusTopicInput" type="text" value="vision/teamalpha/status">
-                    </label>
+                    <label>MQTT WebSocket<input id="wsUrlInput" type="text" value="ws://157.173.101.159:9001"></label>
+                    <label>Movement topic<input id="movementTopicInput" type="text" value="arise/solo-leveling/movement"></label>
+                    <label>Status topic<input id="statusTopicInput" type="text" value="arise/solo-leveling/status"></label>
                     <button id="connectButton" type="button">Reconnect</button>
                 </div>
             </aside>
 
-            <div class="panel blue">
+            <div class="panel span-2">
                 <div class="panel-title">
-                    <span>Event stream</span>
-                    <span id="topicValue">vision/teamalpha/status</span>
+                    <span>System event log</span>
+                    <span id="topicValue">arise/solo-leveling/status</span>
                 </div>
                 <ul id="eventLog" class="log" role="log"></ul>
             </div>
@@ -396,8 +504,7 @@
     </main>
 
     <script>
-        const MAX_LOG_ITEMS = 80;
-
+        const MAX_LOG_ITEMS = 60;
         const els = {
             pill: document.getElementById("connectionPill"),
             connectionText: document.getElementById("connectionText"),
@@ -412,6 +519,11 @@
             providerValue: document.getElementById("providerValue"),
             lockState: document.getElementById("lockState"),
             targetName: document.getElementById("targetName"),
+            lockCard: document.getElementById("lockCard"),
+            modeValue: document.getElementById("modeValue"),
+            radarRing: document.getElementById("radarRing"),
+            confidenceFill: document.getElementById("confidenceFill"),
+            confidenceValue: document.getElementById("confidenceValue"),
             wsUrlInput: document.getElementById("wsUrlInput"),
             movementTopicInput: document.getElementById("movementTopicInput"),
             statusTopicInput: document.getElementById("statusTopicInput"),
@@ -424,99 +536,52 @@
         let messageCount = 0;
         let movementTopic = els.movementTopicInput.value;
         let statusTopic = els.statusTopicInput.value;
+        let lastMovement = "";
+        let lastMode = "";
 
         function setConnectionState(state, text) {
-            els.pill.className = "pill " + state;
+            els.pill.className = "status-pill " + state;
             els.connectionText.textContent = text;
         }
 
-        function connect() {
-            if (!window.mqtt) {
-                setConnectionState("offline", "MQTT.js missing");
-                addLog("system", "MQTT.js could not load");
-                return;
-            }
-
-            if (client) {
-                client.end(true);
-                client = null;
-            }
-
-            const wsUrl = els.wsUrlInput.value.trim();
-            movementTopic = els.movementTopicInput.value.trim();
-            statusTopic = els.statusTopicInput.value.trim();
-            els.topicValue.textContent = statusTopic;
-
-            setConnectionState("connecting", "Connecting");
-            addLog("system", "connecting " + wsUrl);
-
-            client = mqtt.connect(wsUrl, {
-                clientId: "vision-dashboard-" + Math.random().toString(16).slice(2),
-                clean: true,
-                keepalive: 30,
-                reconnectPeriod: 3000,
-                connectTimeout: 8000,
-            });
-
-            client.on("connect", () => {
-                setConnectionState("connected", "Live");
-                client.subscribe([movementTopic, statusTopic], { qos: 0 }, (err) => {
-                    if (err) addLog("system", "subscribe failed");
-                    else addLog("system", "subscribed");
-                });
-            });
-
-            client.on("reconnect", () => setConnectionState("connecting", "Reconnecting"));
-            client.on("close", () => setConnectionState("offline", "Offline"));
-            client.on("error", (err) => addLog("error", err.message || "MQTT error"));
-            client.on("message", handleMqttMessage);
-        }
-
-        function handleMqttMessage(topic, payloadBuffer) {
-            const payload = new TextDecoder().decode(payloadBuffer).trim();
-            messageCount += 1;
-            els.messageCount.textContent = String(messageCount);
-            els.lastSeen.textContent = new Date().toLocaleTimeString();
-
-            if (topic === movementTopic) {
-                setMovement(payload);
-                addLog("movement", payload);
-                return;
-            }
-
-            if (topic === statusTopic) {
-                try {
-                    const status = JSON.parse(payload);
-                    updateStatus(status);
-                } catch (err) {
-                    addLog("status", "invalid JSON");
-                }
-            }
-        }
-
-        function updateStatus(status) {
-            if (status.movement) setMovement(String(status.movement));
-
-            els.facesValue.textContent = String(status.faces ?? 0);
-            els.errorValue.textContent = formatNumber(status.error_x, 1) + " px";
-            els.fpsValue.textContent = status.fps == null ? "-" : formatNumber(status.fps, 1);
-            els.thresholdValue.textContent = status.threshold == null ? "-" : formatNumber(status.threshold, 3);
-            els.providerValue.textContent = status.provider || "-";
-
-            const locked = Boolean(status.locked);
-            els.lockState.textContent = locked ? "Locked" : "Unlocked";
-            els.targetName.textContent = "Target: " + (status.target || "none");
-
-            const found = status.locked_face_found ? "found" : "not found";
-            addLog("status", `${status.movement || "UNKNOWN"} / ${locked ? status.target || "locked" : "unlocked"} / ${found}`);
+        function normalizeMovement(command) {
+            const clean = String(command || "STOPPED").toUpperCase();
+            const map = { LEFT: "MOVED_LEFT", RIGHT: "MOVED_RIGHT", CENTER: "CENTERED", IDLE: "STOPPED", SEARCH: "OUT_OF_FRAME" };
+            const normalized = map[clean] || clean;
+            const known = ["MOVED_LEFT", "MOVED_RIGHT", "CENTERED", "STOPPED", "OUT_OF_FRAME"];
+            return known.includes(normalized) ? normalized : "STOPPED";
         }
 
         function setMovement(command) {
-            const clean = String(command || "IDLE").toUpperCase();
-            const known = ["LEFT", "RIGHT", "CENTER", "SEARCH", "IDLE"].includes(clean) ? clean : "IDLE";
+            const known = normalizeMovement(command);
+            if (known === lastMovement) return;
+            lastMovement = known;
             els.movementValue.textContent = known;
-            els.movementValue.className = "movement-value " + known;
+            els.movementValue.className = "command-display " + known;
             els.servoKnob.className = "servo-knob " + known;
+            els.radarRing.classList.toggle("scan", known === "OUT_OF_FRAME");
+            addLog("movement", known);
+        }
+
+        function setMode(mode) {
+            const clean = String(mode || "idle").toUpperCase();
+            if (clean === lastMode) return;
+            lastMode = clean;
+            els.modeValue.textContent = clean;
+            els.lockCard.className = "lock-card";
+            if (clean === "TRACKING") els.lockCard.classList.add("locked");
+            if (clean === "SEARCHING") els.lockCard.classList.add("searching");
+        }
+
+        function setConfidence(value) {
+            if (value == null || !Number.isFinite(Number(value))) {
+                els.confidenceValue.textContent = "—";
+                els.confidenceFill.style.width = "0%";
+                return;
+            }
+            const pct = Math.max(0, Math.min(100, Number(value) * 100));
+            els.confidenceValue.textContent = pct.toFixed(1) + "%";
+            els.confidenceFill.style.width = pct + "%";
         }
 
         function addLog(kind, text) {
@@ -525,7 +590,7 @@
             const body = document.createElement("span");
             stamp.className = "time";
             stamp.textContent = new Date().toLocaleTimeString();
-            body.textContent = `${kind}: ${text}`;
+            body.textContent = kind + ": " + text;
             item.append(stamp, body);
             els.eventLog.prepend(item);
             while (els.eventLog.children.length > MAX_LOG_ITEMS) {
@@ -535,8 +600,71 @@
 
         function formatNumber(value, digits) {
             const num = Number(value);
-            if (!Number.isFinite(num)) return "0";
-            return num.toFixed(digits);
+            return Number.isFinite(num) ? num.toFixed(digits) : "0";
+        }
+
+        function updateStatus(status) {
+            if (status.movement) setMovement(String(status.movement));
+            if (status.mode) setMode(status.mode);
+
+            els.facesValue.textContent = String(status.faces ?? 0);
+            els.errorValue.textContent = formatNumber(status.error_x, 1) + " px";
+            els.fpsValue.textContent = status.fps == null ? "—" : formatNumber(status.fps, 1);
+            els.thresholdValue.textContent = status.threshold == null ? "—" : formatNumber(status.threshold, 3);
+            els.providerValue.textContent = status.provider || "—";
+            setConfidence(status.confidence);
+
+            const locked = Boolean(status.locked);
+            els.lockState.textContent = locked ? "Speaker Locked" : "Searching Hunter";
+            els.targetName.textContent = "Target: " + (status.target || status.speaker_id || "none");
+        }
+
+        function connect() {
+            if (!window.mqtt) {
+                setConnectionState("offline", "MQTT.js missing");
+                return;
+            }
+            if (client) { client.end(true); client = null; }
+
+            const wsUrl = els.wsUrlInput.value.trim();
+            movementTopic = els.movementTopicInput.value.trim();
+            statusTopic = els.statusTopicInput.value.trim();
+            els.topicValue.textContent = statusTopic;
+
+            setConnectionState("connecting", "Connecting");
+            addLog("system", "Connecting to " + wsUrl);
+
+            client = mqtt.connect(wsUrl, {
+                clientId: "arise-dashboard-" + Math.random().toString(16).slice(2),
+                clean: true,
+                keepalive: 30,
+                reconnectPeriod: 3000,
+                connectTimeout: 8000,
+            });
+
+            client.on("connect", () => {
+                setConnectionState("connected", "Live");
+                client.subscribe([movementTopic, statusTopic], { qos: 0 });
+                addLog("system", "Subscribed to arise/solo-leveling");
+            });
+            client.on("reconnect", () => setConnectionState("connecting", "Reconnecting"));
+            client.on("close", () => setConnectionState("offline", "Offline"));
+            client.on("error", (err) => addLog("error", err.message || "MQTT error"));
+            client.on("message", (topic, payloadBuffer) => {
+                const payload = new TextDecoder().decode(payloadBuffer).trim();
+                messageCount += 1;
+                els.messageCount.textContent = messageCount + " msgs";
+                els.lastSeen.textContent = "Last signal " + new Date().toLocaleTimeString();
+
+                if (topic === movementTopic) {
+                    setMovement(payload);
+                    return;
+                }
+                if (topic === statusTopic) {
+                    try { updateStatus(JSON.parse(payload)); }
+                    catch { addLog("status", "Invalid JSON"); }
+                }
+            });
         }
 
         els.connectButton.addEventListener("click", connect);

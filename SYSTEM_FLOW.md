@@ -1,5 +1,7 @@
 # FaceLocking — System Flow
 
+> **BENAX assessment:** See [`docs/BENAX_ASSESSMENT.md`](docs/BENAX_ASSESSMENT.md) for PDF requirement mapping, motor commands (`MOVED_LEFT`, `CENTERED`, `OUT_OF_FRAME`, etc.), and demo procedure.
+
 This document describes how the FaceLocking project runs end-to-end: from webcam capture on your PC, through face recognition and locking, to the optional MQTT + ESP8266 hardware addon in `addons/`.
 
 ---
