@@ -15,7 +15,7 @@ Optional:
 Controls:
 - SPACE: capture one sample (if face found)
 - a: auto-capture toggle (captures periodically)
-- s: save enrollment (after enough total samples)
+- s: save enrollment (after minimum samples collected)
 - r: reset NEW samples (keeps existing crops on disk)
 - q: quit
 """
@@ -42,9 +42,9 @@ class EnrollConfig:
     save_crops: bool = True
     crops_dir: Path = Path("data/enroll")
     samples_needed: int = 10
-    samples_max: int = 30
+    samples_max: Optional[int] = None  # None = unlimited
     auto_capture_every_s: float = 0.25
-    max_existing_crops: int = 300
+    max_existing_crops: Optional[int] = None  # None = load all saved crops
     # UI
     window_main: str = "enroll"
     window_aligned: str = "aligned_112"
@@ -83,11 +83,11 @@ def mean_embedding(embeddings: List[np.ndarray]) -> np.ndarray:
 # -------------------------
 # Crops loader
 # -------------------------
-def _list_existing_crops(person_dir: Path, max_count: int) -> List[Path]:
+def _list_existing_crops(person_dir: Path, max_count: Optional[int] = None) -> List[Path]:
     if not person_dir.exists():
         return []
     files = sorted([p for p in person_dir.glob("*.jpg") if p.is_file()])
-    if len(files) > max_count:
+    if max_count is not None and max_count > 0 and len(files) > max_count:
         files = files[-max_count:]
     return files
 
@@ -168,11 +168,16 @@ def draw_status(
     msg: str = "",
     brightness_label: str = "",
     brightness_value: float = 0.0,
+    max_samples: Optional[int] = None,
 ) -> None:
     total = base_count + new_count
+    if max_samples is None:
+        count_line = f"Existing: {base_count} | New: {new_count} | Total: {total} (min {needed} to save)"
+    else:
+        count_line = f"Existing: {base_count} | New: {new_count} | Total: {total} / {max_samples} (min {needed})"
     lines = [
         f"📝 ENROLL: {name}",
-        f"Existing: {base_count} | New: {new_count} | Total: {total} / {needed}",
+        count_line,
         f"Auto: {'🟢 ON' if auto else '⚪ OFF'} (toggle: a)",
         "SPACE=capture | s=save | r=reset NEW | q=quit",
     ]
@@ -209,14 +214,39 @@ def draw_status(
 # -------------------------
 # Main
 # -------------------------
+def _at_sample_limit(total: int, max_samples: Optional[int]) -> bool:
+    return max_samples is not None and total >= max_samples
+
+
 def main():
     import argparse
 
-    parser = argparse.ArgumentParser(description="Enroll the main speaker (10-30 face samples).")
+    parser = argparse.ArgumentParser(
+        description="Enroll the main speaker. Capture as many face samples as you want."
+    )
     parser.add_argument("--camera", type=int, default=0, help="Camera index. Run: py -m src.camera --list")
+    parser.add_argument(
+        "--min-samples",
+        type=int,
+        default=10,
+        help="Minimum samples required before saving (default: 10).",
+    )
+    parser.add_argument(
+        "--max-samples",
+        type=int,
+        default=0,
+        help="Optional sample cap (0 = unlimited, default).",
+    )
     cli = parser.parse_args()
 
     cfg = EnrollConfig()
+    cfg.samples_needed = max(1, int(cli.min_samples))
+    if int(cli.max_samples) > 0:
+        cfg.samples_max = int(cli.max_samples)
+        cfg.max_existing_crops = cfg.samples_max
+    else:
+        cfg.samples_max = None
+        cfg.max_existing_crops = None
     ensure_dirs(cfg)
     name = input("Enter speaker name to enroll (e.g., Rodin): ").strip()
     if not name:
@@ -245,8 +275,11 @@ def main():
     cv2.namedWindow(cfg.window_aligned, cv2.WINDOW_NORMAL)
     cv2.resizeWindow(cfg.window_aligned, 240, 240)
     
-    print("\nSpeaker enrollment started (BENAX: capture 10-30 samples).")
-    print(f"Target samples: {cfg.samples_needed}-{cfg.samples_max}")
+    print("\nSpeaker enrollment started.")
+    if cfg.samples_max is None:
+        print(f"Capture as many samples as you want (minimum {cfg.samples_needed} to save).")
+    else:
+        print(f"Target samples: {cfg.samples_needed}-{cfg.samples_max}")
     if base_samples:
         print(f"Re-enroll mode: found {len(base_samples)} existing samples in {person_dir}/")
     print("Tip: stable lighting, move slightly left/right, different expressions.")
@@ -286,7 +319,8 @@ def main():
             # auto capture
             now = time.time()
             if auto and aligned is not None and (now - last_auto) >= cfg.auto_capture_every_s:
-                if len(base_samples) + len(new_samples) >= cfg.samples_max:
+                total_samples = len(base_samples) + len(new_samples)
+                if _at_sample_limit(total_samples, cfg.samples_max):
                     status_msg = f"Maximum samples reached ({cfg.samples_max}). Press s to save."
                 elif brightness_label in ("VERY DARK", "DARK"):
                     status_msg = f"Lighting too low for auto-capture ({brightness_label})."
@@ -321,6 +355,7 @@ def main():
                 msg=status_msg,
                 brightness_label=brightness_label,
                 brightness_value=brightness_value,
+                max_samples=cfg.samples_max,
             )
             
             cv2.imshow(cfg.window_main, vis)
@@ -337,7 +372,7 @@ def main():
             if key == ord(" "): # SPACE
                 if aligned is None:
                     status_msg = "No face detected. Not captured."
-                elif len(base_samples) + len(new_samples) >= cfg.samples_max:
+                elif _at_sample_limit(len(base_samples) + len(new_samples), cfg.samples_max):
                     status_msg = f"Maximum samples reached ({cfg.samples_max}). Press s to save."
                 else:
                     # Allow manual capture even in darker conditions but warn the user.
@@ -355,12 +390,10 @@ def main():
                 if total < cfg.samples_needed:
                     status_msg = f"Need at least {cfg.samples_needed} samples (have {total})."
                     continue
-                if total > cfg.samples_max:
+                if cfg.samples_max is not None and total > cfg.samples_max:
                     status_msg = f"Too many samples ({total}). Maximum is {cfg.samples_max}."
                     continue
                 all_samples = base_samples + new_samples
-                if len(all_samples) > cfg.samples_max:
-                    all_samples = all_samples[: cfg.samples_max]
                 template = mean_embedding(all_samples)
                 db[name] = template
                 meta = {

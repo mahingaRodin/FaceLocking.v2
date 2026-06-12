@@ -1,8 +1,0 @@
-2026-06-12 13:42:48.275464 - FACE_LOCKED: Auto-locked speaker: Rodin
-2026-06-12 13:42:48.481769 - HEAD_RIGHT: Moved right by 10.9px
-2026-06-12 13:42:48.613936 - HEAD_RIGHT: Moved right by 15.2px
-2026-06-12 13:42:48.877808 - HEAD_LEFT: Moved left by 39.2px
-2026-06-12 13:42:49.055043 - HEAD_LEFT: Moved left by 17.1px
-2026-06-12 13:42:49.204649 - HEAD_LEFT: Moved left by 14.7px
-2026-06-12 13:42:49.404782 - HEAD_LEFT: Moved left by 31.0px
-2026-06-12 13:42:49.694075 - HEAD_LEFT: Moved left by 12.8px

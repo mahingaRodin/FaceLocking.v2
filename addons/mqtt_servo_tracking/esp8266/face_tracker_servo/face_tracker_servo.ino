@@ -13,19 +13,16 @@ const uint16_t MQTT_PORT = 1883;
 const char* MQTT_TOPIC = "arise/solo-leveling/movement";
 const char* MQTT_CLIENT_ID = "arise-solo-leveling-servo";
 
-// Servo configuration
+// Servo configuration — tuned for slow smooth search + gentle follow
 const uint8_t SERVO_PIN = 14; // D5
-const int SERVO_MIN_ANGLE = 15;
-const int SERVO_MAX_ANGLE = 165;
-const int SERVO_CENTER_ANGLE = 90;
-const int TRACK_STEP = 2;
-const int SEARCH_STEP = 4;
-const int CENTER_STEP = 3;
-const unsigned long TRACK_INTERVAL_MS = 35;
-const unsigned long SEARCH_INTERVAL_MS = 40;
-const unsigned long CENTER_INTERVAL_MS = 30;
-const unsigned long ACTIVE_COMMAND_TIMEOUT_MS = 3000;
-const unsigned long IDLE_COMMAND_TIMEOUT_MS = 1200;
+const int SERVO_MIN_ANGLE = 20;
+const int SERVO_MAX_ANGLE = 160;
+const int TRACK_STEP = 1;              // gentle follow steps
+const int SEARCH_STEP = 1;             // slow search sweep
+const unsigned long TRACK_INTERVAL_MS = 70;
+const unsigned long SEARCH_INTERVAL_MS = 120;
+const unsigned long ACTIVE_COMMAND_TIMEOUT_MS = 5000;
+const unsigned long IDLE_COMMAND_TIMEOUT_MS = 1500;
 
 const bool REVERSE_SERVO = true;
 
@@ -33,7 +30,7 @@ enum MovementCommand {
   CMD_IDLE,
   CMD_LEFT,
   CMD_RIGHT,
-  CMD_CENTER,
+  CMD_HOLD,
   CMD_SEARCH
 };
 
@@ -42,7 +39,7 @@ PubSubClient mqttClient(wifiClient);
 Servo panServo;
 
 MovementCommand currentCommand = CMD_IDLE;
-int servoAngle = SERVO_CENTER_ANGLE;
+int servoAngle = 90;
 int sweepDirection = 1;
 unsigned long lastMoveAt = 0;
 unsigned long lastReconnectAttempt = 0;
@@ -70,20 +67,20 @@ MovementCommand parseCommand(String message) {
 
   if (message == "MOVED_LEFT") return CMD_LEFT;
   if (message == "MOVED_RIGHT") return CMD_RIGHT;
-  if (message == "CENTERED") return CMD_CENTER;
+  if (message == "CENTERED") return CMD_HOLD;
   if (message == "OUT_OF_FRAME") return CMD_SEARCH;
   if (message == "STOPPED") return CMD_IDLE;
 
   if (message == "LEFT") return CMD_LEFT;
   if (message == "RIGHT") return CMD_RIGHT;
-  if (message == "CENTER") return CMD_CENTER;
+  if (message == "CENTER") return CMD_HOLD;
   if (message == "SEARCH") return CMD_SEARCH;
   if (message == "IDLE") return CMD_IDLE;
   return CMD_IDLE;
 }
 
 bool isActiveCommand(MovementCommand cmd) {
-  return cmd == CMD_LEFT || cmd == CMD_RIGHT || cmd == CMD_SEARCH;
+  return cmd == CMD_LEFT || cmd == CMD_RIGHT || cmd == CMD_SEARCH || cmd == CMD_HOLD;
 }
 
 void mqttCallback(char* topic, byte* payload, unsigned int length) {
@@ -141,7 +138,6 @@ void connectWiFi() {
   WiFi.disconnect(true);
   delay(100);
 
-  // Reduce peak current during Wi-Fi join (servo draw can cause brownouts).
   panServo.detach();
   delay(50);
 
@@ -206,17 +202,8 @@ void handleServo() {
     currentCommand = CMD_IDLE;
   }
 
-  if (currentCommand == CMD_CENTER) {
-    if (now - lastMoveAt < CENTER_INTERVAL_MS) return;
-    lastMoveAt = now;
-
-    int delta = SERVO_CENTER_ANGLE - servoAngle;
-    if (abs(delta) <= CENTER_STEP) {
-      setServoAngle(SERVO_CENTER_ANGLE);
-      currentCommand = CMD_IDLE;
-    } else {
-      setServoAngle(servoAngle + (delta > 0 ? CENTER_STEP : -CENTER_STEP));
-    }
+  // CENTERED = hold current angle (face centered in frame — do NOT snap to 90°)
+  if (currentCommand == CMD_HOLD) {
     return;
   }
 
@@ -243,7 +230,8 @@ void setup() {
   Serial.println("\n[SYS] ARISE Solo-Leveling Servo Ready");
 
   panServo.attach(SERVO_PIN);
-  setServoAngle(SERVO_CENTER_ANGLE);
+  servoAngle = 90;
+  setServoAngle(servoAngle);
 
   mqttClient.setServer(MQTT_SERVER, MQTT_PORT);
   mqttClient.setCallback(mqttCallback);

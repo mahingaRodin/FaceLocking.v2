@@ -1,3 +1,0 @@
-timestamp_iso,unix_time,speaker_id,confidence,motor_command,error_x_px,faces_detected,speaker_visible,locked,event
-2026-06-12T15:08:23.863,1781269703.863,Rodin,0.0000,OUT_OF_FRAME,0.0,0,False,False,frame
-2026-06-12T15:09:06.347,1781269746.348,Rodin,0.0000,STOPPED,0.0,0,False,False,SESSION_END

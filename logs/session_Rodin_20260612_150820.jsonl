@@ -1,2 +1,0 @@
-{"timestamp_iso": "2026-06-12T15:08:23.863", "unix_time": "1781269703.863", "speaker_id": "Rodin", "confidence": 0.0, "motor_command": "OUT_OF_FRAME", "error_x_px": 0.0, "faces_detected": 0, "speaker_visible": false, "locked": false, "event": "frame"}
-{"timestamp_iso": "2026-06-12T15:09:06.347", "unix_time": "1781269746.348", "speaker_id": "Rodin", "confidence": 0.0, "motor_command": "STOPPED", "error_x_px": 0.0, "faces_detected": 0, "speaker_visible": false, "locked": false, "event": "SESSION_END"}
